@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Godot Packcheck</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#1c342e;font:16px/1.6 system-ui,sans-serif}main{width:min(780px,90%);margin:auto}header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}header{padding:24px 0 18px;border-bottom:1px solid #c4cec4}header strong{font:700 14px monospace;letter-spacing:1px}svg{vertical-align:middle;margin-right:8px}button,.pick{font:inherit;font-size:14px;cursor:pointer;padding:9px 18px;border:1px solid #9bad9e;border-radius:8px;color:inherit;background:transparent;font-weight:600}button:hover{background:#e0e8db}button:focus-visible,label:focus-within{outline:3px solid #e89537}h1{font-size:clamp(30px,5vw,46px);line-height:1.23;letter-spacing:-.04em;margin:44px 0 12px}p{margin:8px 0 22px;color:#52655c}.drop{padding:36px 16px;border:1.5px dashed #67907d;border-radius:16px;text-align:center;background:#e7eee4;display:block}.drop.over{background:#cce6c6}.drop b{display:block;margin:8px auto 19px;font-size:19px}.drop svg{margin:0}.pick{display:inline-block;background:#205842;color:white;position:relative;padding:11px 24px;border:0}.pick:hover{background:#103f2e}.pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.hint{font-size:13px;margin:12px 0 24px}#results{margin:28px 0;overflow-wrap:anywhere}h2{font-size:20px;margin:0}.row button{flex-shrink:0}article{padding:14px 18px;background:white;border-radius:10px;margin:8px 0;border-left:4px solid #cb7549}article[data-level=review]{border-color:#d6ac3e}article code{display:block;font-size:14px;white-space:pre-wrap;color:#415854;unicode-bidi:plaintext}footer{margin:26px 0;border-top:1px solid #c4cec4;padding:16px 0;color:#52655c;font-size:13px;align-items:start}footer span{max-width:620px}#message{color:#95371c}#message:empty{display:none}small{font-family:monospace;white-space:nowrap;font-size:12px}#summary{margin:9px 0 14px;font-size:15px}
+</style>
+<main>
+<header><strong><svg viewBox="0 0 32 32" width="31" fill="none" stroke="#245a42" stroke-width="2.3" stroke-linejoin="round"><path d="M3 8 16 2l13 6v16l-13 6-13-6zM3 8l13 6 13-6M16 14v16M10 5l13 6v6"/></svg>GODOT PACKCHECK</strong><button id="lang">English</button></header>
+<h1 id="title"></h1><p id="lead"></p>
+<div class="drop" id="drop">
+<svg width="52" viewBox="0 0 56 56" fill="none" stroke="#205842" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"><path d="M7 12h16l5 6h21v28H7Z" fill="#f6f5ef"/><path d="M8 21h40M22 33l5 5 9-10"/></svg>
+<b id="drag"></b><label class="pick"><span id="choose"></span><input type="file" id="file" accept=".zip,application/zip"></label>
+</div>
+<p class="hint" id="help"></p>
+<div role="status" id="message"></div>
+<section id="results" aria-live="polite" hidden>
+<div class="row"><h2 id="name"></h2><button id="save"></button></div>
+<p id="summary"></p><div id="findings"></div>
+</section>
+<footer><span id="note"></span><small>v0.1.0</small></footer>
+</main>
+<script src="src/packcheck.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let zh=navigator.language.startsWith("zh"), report, filename, token=0;
+const t=(cn,en)=>zh?cn:en;
+function render(){
+  document.documentElement.lang=zh?"zh-CN":"en";
+  $("lang").textContent=t("English","中文");
+  $("title").textContent=t("发出工程前，先查一遍","Check your Godot ZIP before sharing");
+  $("lead").textContent=t("定位漏打包的资源、大小写不一致的路径，以及可能需要移除的文件。","Find missing assets, mismatched paths and files you may want to leave out.");
+  $("drag").textContent=t("把 Godot 工程 ZIP 拖到这里","Drop a Godot project ZIP here");
+  $("choose").textContent=t("选择压缩包","Choose a ZIP");
+  $("help").textContent=t("文件只在本机检查，不会上传。最大 256 MiB。可先试用 examples 里的 broken.zip。","Local only. No upload. Up to 256 MiB. Try broken.zip in the examples folder.");
+  $("note").textContent=t("只检查可识别的静态引用。动态路径、二进制资源和部分 UID 需要另行验证。发布前请在 Godot 中实际导入并检查文件内容。","Only supported literal paths are checked. Verify dynamic paths, binaries and UIDs separately. Review contents and import in Godot before release.");
+  $("save").textContent=t("导出 JSON","Save JSON");
+  $("results").hidden=!report;
+  if(!report)return;
+  $("name").textContent=filename;
+  const {projects,checked,issues}=report;
+  const errors=issues.filter(r=>r.level==="error").length;
+  $("summary").textContent=t(projects.length+" 个工程 · 检查 "+checked+" 处路径 · "+errors+" 处错误 · "+(issues.length-errors)+" 项待确认",
+    projects.length+" project(s) · "+checked+" paths checked · "+errors+" error(s) · "+(issues.length-errors)+" to review");
+  const box=$("findings");
+  box.replaceChildren();
+  if(!issues.length)box.textContent=t("已检查的路径未发现问题。","No findings in checked paths.");
+  const labels={
+    PRIVATE:t("可能包含私密信息，请核对后再分享","Review potentially private file before sharing"),
+    CACHE:t("建议排除缓存或版本记录","Check cache or repository metadata"),
+    BUILD:t("包含打包产物，请确认是否需要一起分享","Check whether this build belongs in the archive"),
+    CASE:t("文件名大小写或 Unicode 写法不一致","Case or Unicode spelling mismatch"),
+    MISSING:t("找不到引用文件","Referenced file missing"),
+    NO_PROJECT:t("未找到 project.godot，请选择源码工程包","No project.godot found. Choose a source archive."),
+    OUTSIDE:t("引用超出工程目录","Path leaves project root"),
+    COLLISION:t("两个文件名在部分系统上会冲突","Conflicting filenames on some systems")
+  };
+  for(const row of issues.slice(0,100)){
+    const el=document.createElement("article");
+    el.dataset.level=row.level;
+    const head=document.createElement("strong");
+    head.textContent=(row.level==="review"?t("待确认 · ","Review · "):t("错误 · ","Error · "))+labels[row.code];
+    const code=document.createElement("code");
+    code.textContent=row.file+(row.line?":"+row.line:"")+(row.target?" → "+row.target:"")+
+      (row.suggestion?"\n"+t("压缩包内有 ","In archive  ")+row.suggestion:"");
+    el.append(head,code);box.append(el);
+  }
+  if(issues.length>100)box.append(t("仅显示前 100 项。请导出完整报告。","Showing 100 findings. Save JSON for all results."));
+}
+async function check(file){
+  if(!file)return;
+  const current=++token;
+  report=null;render();
+  $("message").textContent=t("检查中…","Checking…");
+  try{
+    if(file.size>256*1024*1024)throw Error("ZIP exceeds 256 MiB");
+    const result=await Packcheck.scan(new Uint8Array(await file.arrayBuffer()));
+    if(current!==token)return;
+    filename=file.name;report=result;render();$("message").textContent="";
+  }catch(e){if(current===token)$("message").textContent=t("无法读取。请使用普通 UTF-8 ZIP 和较新版本的浏览器。原因为 ","Could not read ZIP. Use a modern browser and a UTF-8 ZIP. ")+e.message;}
+}
+$("lang").onclick=()=>{zh=!zh;render()};
+$("file").onchange=e=>{check(e.target.files[0]);e.target.value=""};
+const zone=$("drop");
+zone.ondragover=e=>{e.preventDefault();zone.classList.add("over")};
+zone.ondragleave=()=>zone.classList.remove("over");
+zone.ondrop=e=>{e.preventDefault();zone.classList.remove("over");check(e.dataTransfer.files[0])};
+$("save").onclick=()=>{
+  if(!report)return;
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+  a.download="packcheck.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+render();
+</script>
+</html>
